@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { validateMessage, validateName } from './validation.js';
 
 export const ROOMS = [
   { id: 'vseobecne', name: 'Všeobecné', topic: 'Pokec o všetkom' },
@@ -7,7 +8,6 @@ export const ROOMS = [
   { id: 'off-topic', name: 'Off-topic', topic: 'Memes a káva ☕' },
 ];
 
-const MAX_MESSAGE_LENGTH = 500;
 const COLORS = ['#e11d48', '#ea580c', '#ca8a04', '#16a34a', '#0891b2', '#2563eb', '#7c3aed', '#c026d3'];
 
 /**
@@ -46,8 +46,9 @@ export function registerChat(io, store) {
   // ── Middleware pri pripájaní (handshake) ─────────────────────────────────────
   // Rovnaký princíp ako Express middleware: sem by v reálnej appke prišlo overenie JWT tokenu.
   io.use((socket, next) => {
-    const name = String(socket.handshake.auth?.name ?? '').trim();
-    if (name.length < 2 || name.length > 20) return next(new Error('Meno musí mať 2 až 20 znakov'));
+    const result = validateName(socket.handshake.auth?.name);
+    if (!result.ok) return next(new Error(result.error));
+    const name = result.value;
     const taken = [...users.values()].some((u) => u.name.toLowerCase() === name.toLowerCase());
     if (taken) return next(new Error(`Meno „${name}“ už niekto používa`));
     socket.data.name = name;
@@ -79,7 +80,7 @@ export function registerChat(io, store) {
     // "ack" = callback, ktorý klient dostane ako odpoveď (ako return value pri RPC volaní).
     socket.on('room:join', (roomId, ack) => {
       if (typeof ack !== 'function') return;
-      if (!ROOMS.some((r) => r.id === roomId)) return ack({ ok: false, error: 'Taká miestnosť neexistuje' });
+      if (typeof roomId !== 'string' || !ROOMS.some((r) => r.id === roomId)) return ack({ ok: false, error: 'Taká miestnosť neexistuje' });
       if (user.room === roomId) return ack({ ok: true, history: store.history(roomId), members: members(roomId) });
 
       leaveCurrentRoom();
@@ -97,9 +98,9 @@ export function registerChat(io, store) {
       if (typeof ack !== 'function') return;
       if (!user.room) return ack({ ok: false, error: 'Najprv vstúp do miestnosti' });
 
-      const text = String(rawText ?? '').trim();
-      if (!text) return ack({ ok: false, error: 'Prázdna správa' });
-      if (text.length > MAX_MESSAGE_LENGTH) return ack({ ok: false, error: `Max. ${MAX_MESSAGE_LENGTH} znakov` });
+      const result = validateMessage(rawText);
+      if (!result.ok) return ack(result);
+      const text = result.value;
 
       const now = Date.now();
       while (recent.length && now - recent[0] > 5000) recent.shift();
