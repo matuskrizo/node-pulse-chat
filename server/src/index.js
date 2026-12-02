@@ -27,6 +27,9 @@ const ALLOWED_ORIGINS = (
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
+  // 🔒 Max. veľkosť jednej správy na úrovni protokolu (predvolene 1 MB). Chat posiela pár stoviek bajtov,
+  // takže 16 kB stačí s rezervou. Väčšiu správu Socket.IO zahodí a spojenie ukončí ešte pred našim kódom.
+  maxHttpBufferSize: 16 * 1024,
   // 🔒 Cross-Site WebSocket Hijacking: WebSockety nepodliehajú CORS. Ak by si niekto otvoril
   // zlú stránku, tá by sa vedela pripojiť na náš chat v mene návštevníka (s jeho cookies).
   // Prehliadač však vždy pošle hlavičku Origin – a tú tu kontrolujeme.

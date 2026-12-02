@@ -8,6 +8,11 @@ export const ROOMS = [
   { id: 'off-topic', name: 'Off-topic', topic: 'Memes a káva ☕' },
 ];
 
+// Limity, aby jeden klient (alebo bot) nevyčerpal pamäť servera.
+const MAX_USERS = 200;
+const MAX_CONNECTIONS_PER_IP = 10;
+const TYPING_MIN_INTERVAL_MS = 300;
+
 const COLORS = ['#e11d48', '#ea580c', '#ca8a04', '#16a34a', '#0891b2', '#2563eb', '#7c3aed', '#c026d3'];
 
 /**
@@ -19,6 +24,7 @@ const COLORS = ['#e11d48', '#ea580c', '#ca8a04', '#16a34a', '#0891b2', '#2563eb'
  */
 export function registerChat(io, store) {
   const users = new Map(); // socket.id -> { id, name, color, room }
+  const connectionsPerIp = new Map(); // ip -> počet otvorených spojení
 
   const roomsSummary = () =>
     ROOMS.map((r) => ({ ...r, online: [...users.values()].filter((u) => u.room === r.id).length }));
@@ -51,6 +57,11 @@ export function registerChat(io, store) {
     const name = result.value;
     const taken = [...users.values()].some((u) => u.name.toLowerCase() === name.toLowerCase());
     if (taken) return next(new Error(`Meno „${name}“ už niekto používa`));
+    if (users.size >= MAX_USERS) return next(new Error('Chat je plný, skús to o chvíľu'));
+    // Pozn.: za reverznou proxy (nginx) treba IP brať z X-Forwarded-For, inak tu uvidíš IP proxy.
+    if ((connectionsPerIp.get(socket.handshake.address) ?? 0) >= MAX_CONNECTIONS_PER_IP) {
+      return next(new Error('Príliš veľa spojení z tvojej adresy'));
+    }
     socket.data.name = name;
     next();
   });
@@ -63,6 +74,8 @@ export function registerChat(io, store) {
       room: null,
     };
     users.set(socket.id, user);
+    const ip = socket.handshake.address;
+    connectionsPerIp.set(ip, (connectionsPerIp.get(ip) ?? 0) + 1);
     console.log(`🟢 ${user.name} sa pripojil (${users.size} online)`);
 
     socket.emit('welcome', { user: { id: user.id, name: user.name, color: user.color }, rooms: roomsSummary() });
@@ -121,15 +134,27 @@ export function registerChat(io, store) {
       ack({ ok: true });
     });
 
+    // "píše…" posielame ďalej len pri zmene stavu a nie častejšie než raz za 300 ms –
+    // inak by jeden klient v slučke vedel zahltiť všetkých v miestnosti.
+    let lastTyping = { state: false, at: 0 };
     socket.on('typing', (isTyping) => {
       if (!user.room) return;
+      const state = isTyping === true;
+      const now = Date.now();
+      if (state === lastTyping.state) return;
+      // Škrtíme len zapnutie – "prestal písať" musí prejsť vždy, inak by ostal visieť indikátor.
+      if (state && now - lastTyping.at < TYPING_MIN_INTERVAL_MS) return;
+      lastTyping = { state, at: now };
       // socket.to(...) = všetkým v miestnosti OKREM mňa
-      socket.to(user.room).emit('typing', { name: user.name, isTyping: Boolean(isTyping) });
+      socket.to(user.room).emit('typing', { name: user.name, isTyping: state });
     });
 
     socket.on('disconnect', (reason) => {
       leaveCurrentRoom();
       users.delete(socket.id);
+      const left = (connectionsPerIp.get(ip) ?? 1) - 1;
+      if (left > 0) connectionsPerIp.set(ip, left);
+      else connectionsPerIp.delete(ip);
       io.emit('rooms', roomsSummary());
       console.log(`🔴 ${user.name} sa odpojil (${reason}), online: ${users.size}`);
     });
