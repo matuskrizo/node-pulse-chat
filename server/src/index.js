@@ -15,9 +15,30 @@ await store.load(); // 💡 top-level await – v ES moduloch funguje priamo, be
 // 💡 Jeden HTTP server, dve veci na ňom:
 //  - Express vybavuje bežné HTTP požiadavky (REST + statické súbory),
 //  - Socket.IO sa "prilepí" na ten istý server a preberá WebSocket spojenia na /socket.io.
+// Z ktorých stránok sa smie prehliadač pripojiť. V produkcii nastav napr. ALLOWED_ORIGINS=https://chat.mojadomena.sk
+const ALLOWED_ORIGINS = (
+  process.env.ALLOWED_ORIGINS ??
+  ['http://localhost:5174', 'http://127.0.0.1:5174', `http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`].join(',')
+)
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server);
+const io = new Server(server, {
+  // 🔒 Cross-Site WebSocket Hijacking: WebSockety nepodliehajú CORS. Ak by si niekto otvoril
+  // zlú stránku, tá by sa vedela pripojiť na náš chat v mene návštevníka (s jeho cookies).
+  // Prehliadač však vždy pošle hlavičku Origin – a tú tu kontrolujeme.
+  // Klienti mimo prehliadača (skripty) Origin neposielajú a vedia ho sfalšovať, preto ich nechávame
+  // prejsť – táto kontrola chráni používateľov prehliadačov, nie server pred skriptami.
+  allowRequest: (req, callback) => {
+    const origin = req.headers.origin;
+    const allowed = !origin || ALLOWED_ORIGINS.includes(origin);
+    if (!allowed) console.warn(`🚫 Odmietnuté spojenie z ${origin}`);
+    callback(null, allowed);
+  },
+});
 
 const chat = registerChat(io, store);
 
