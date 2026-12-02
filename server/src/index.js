@@ -1,0 +1,50 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import express from 'express';
+import { Server } from 'socket.io';
+import { registerChat } from './chat.js';
+import { MessageStore } from './messageStore.js';
+
+const PORT = Number(process.env.PORT ?? 3001);
+const clientDist = path.resolve(import.meta.dirname, '../../client/dist');
+
+const store = new MessageStore(path.resolve(import.meta.dirname, '../data/messages.json'));
+await store.load(); // 💡 top-level await – v ES moduloch funguje priamo, bez async wrappera
+
+// 💡 Jeden HTTP server, dve veci na ňom:
+//  - Express vybavuje bežné HTTP požiadavky (REST + statické súbory),
+//  - Socket.IO sa "prilepí" na ten istý server a preberá WebSocket spojenia na /socket.io.
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server);
+
+const chat = registerChat(io, store);
+
+// Klasické REST endpointy môžu žiť vedľa real-time komunikácie.
+app.get('/api/health', (req, res) => {
+  res.json({
+    status: 'ok',
+    online: chat.onlineCount(),
+    memoryMb: Math.round(process.memoryUsage().rss / 1024 / 1024),
+  });
+});
+app.get('/api/rooms', (req, res) => res.json(chat.roomsSummary()));
+
+if (fs.existsSync(clientDist)) {
+  app.use(express.static(clientDist));
+} else {
+  app.get('/', (req, res) => res.type('text').send('Pulse server beží. Frontend v dev režime: http://localhost:5174'));
+}
+
+server.listen(PORT, () => console.log(`💬 Pulse chat server beží na http://localhost:${PORT}`));
+
+async function shutdown(signal) {
+  console.log(`\n${signal} → ukladám správy a vypínam...`);
+  setTimeout(() => process.exit(1), 5000).unref();
+  io.close(); // odpojí klientov a zavrie aj HTTP server
+  await store.flush();
+  process.exit(0);
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
