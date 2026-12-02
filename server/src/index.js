@@ -47,6 +47,20 @@ const io = new Server(server, {
 
 const chat = registerChat(io, store);
 
+app.disable('x-powered-by');
+
+// 🔒 Bezpečnostné hlavičky pre stránku aj API. connect-src 'self' povoľuje aj WebSocket na ten istý server.
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy':
+      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
+  });
+  next();
+});
+
 // Klasické REST endpointy môžu žiť vedľa real-time komunikácie.
 app.get('/api/health', (req, res) => {
   res.json({

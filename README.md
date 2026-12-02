@@ -8,7 +8,10 @@ Jeden Node proces udrží tisíce WebSocket spojení, lebo čakanie neblokuje vl
 ```bash
 npm install
 npm run dev      # → http://localhost:5174
+npm test         # testy validácie a ukladania histórie
 ```
+
+V produkcii nastav `ALLOWED_ORIGINS` na adresu, z ktorej sa chat otvára (napr. `ALLOWED_ORIGINS=https://chat.mojadomena.sk npm start`).
 
 **Ako to vyskúšať:** otvor stránku v dvoch oknách (napr. bežné + anonymné), prihlás sa dvoma menami a píš.
 Potom skús: prepnúť miestnosť, písať bez odoslania (druhé okno uvidí „píše…“), poslať 6 správ za sebou (anti-spam),
@@ -51,6 +54,20 @@ Komunikácia nie je „otázka → odpoveď“ ako pri REST, ale **udalosti v ob
 
 Na strane Reactu: celé spojenie je zapuzdrené v custom hooku `useChat` (komponenty nevedia nič o Socket.IO),
 typované udalosti (`client/src/types.ts`), upratanie spojenia v `useEffect` cleanup a obnovenie miestnosti po reconnecte.
+
+## Bezpečnosť a kontroly
+
+| Ochrana | Kde | Proti čomu |
+|---------|-----|-----------|
+| Kontrola hlavičky `Origin` pri pripojení | `index.js` → `allowRequest` | Cross-Site WebSocket Hijacking (cudzia stránka sa pripojí v mene návštevníka) |
+| Validácia a čistenie mien a správ | `validation.js` | neviditeľné znaky, „bidi“ triky (`U+202E`), rezervované mená, netextové dáta |
+| `maxHttpBufferSize: 16 kB` | `index.js` | obrovské správy zahodí Socket.IO ešte pred našim kódom |
+| Max. 200 používateľov, 10 spojení z jednej IP | `chat.js` | vyčerpanie pamäte jedným klientom / botom |
+| Škrtenie „píše…“, anti-spam správ | `chat.js` | zahltenie ostatných v miestnosti |
+| Overenie histórie pri načítaní | `messageStore.js` | poškodený alebo podvrhnutý `messages.json` nezhodí server |
+| Atomický zápis (`tmp` + `rename`) | `messageStore.js` | poškodenie súboru pri páde počas zápisu |
+| Bezpečnostné hlavičky (CSP, `X-Frame-Options`, `nosniff`) | `index.js` | XSS a clickjacking na strane stránky |
+| React escapuje text správ | `client/src/App.tsx` | XSS cez obsah správy (nikde nepoužívame `dangerouslySetInnerHTML`) |
 
 ## Úlohy na rozšírenie
 
