@@ -3,13 +3,15 @@ import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import { Server } from 'socket.io';
-import { registerChat } from './chat.js';
+import { registerChat, ROOMS } from './chat.js';
 import { MessageStore } from './messageStore.js';
 
 const PORT = Number(process.env.PORT ?? 3001);
 const clientDist = path.resolve(import.meta.dirname, '../../client/dist');
 
-const store = new MessageStore(path.resolve(import.meta.dirname, '../data/messages.json'));
+const store = new MessageStore(path.resolve(import.meta.dirname, '../data/messages.json'), {
+  rooms: ROOMS.map((r) => r.id),
+});
 await store.load(); // 💡 top-level await – v ES moduloch funguje priamo, bez async wrappera
 
 // 💡 Jeden HTTP server, dve veci na ňom:
